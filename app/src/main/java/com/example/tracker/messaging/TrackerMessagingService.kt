@@ -24,17 +24,19 @@ class TrackerMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val type = message.data["type"] ?: return
+        val commandId = message.data["commandId"]  // fix #9: ack goes back to this doc
         when (type) {
             // Lightweight: a one-off location fix can go straight to the location service.
-            "locate" -> LocationService.locateNow(this)
+            "locate" -> LocationService.locateNow(this, commandId)
 
             // Silent photo needs a CAMERA-type foreground service (Phase 7), so
             // it goes to its own service rather than the shortService one.
-            "photo" -> PhotoCaptureService.start(this)
+            "photo" -> PhotoCaptureService.start(this, commandId)
 
             // Ring / lock / speak run on a short-lived foreground service (audio/
             // lock can't run from this callback). A high-priority FCM message
             // grants the background-FGS-start exemption this relies on.
+            // CommandService.dispatch reads commandId out of message.data.
             "ring", "ringstop", "lock", "speak" ->
                 CommandService.dispatch(this, type, message.data)
         }

@@ -31,6 +31,8 @@ let marker = null;
 let unsubscribe = null;
 let unsubMedia = null;
 let mediaDeviceId = null;
+let unsubCommands = null;
+let cmdDeviceId = null;
 let lastSeenDate = null;
 let mediaRecorder = null;
 let currentSimAlertMs = null;   // changedAt (ms) of the alert currently shown
@@ -71,7 +73,9 @@ auth.onAuthStateChanged((user) => {
     uid = null;
     if (unsubscribe) { unsubscribe(); unsubscribe = null; }
     if (unsubMedia) { unsubMedia(); unsubMedia = null; }
+    if (unsubCommands) { unsubCommands(); unsubCommands = null; }
     mediaDeviceId = null;
+    cmdDeviceId = null;
     currentSimAlertMs = null;
     simAlertDismissedAt = null;
     el("lastPhoto").hidden = true;
@@ -116,10 +120,10 @@ function watchDevice() {
       const d = doc.data();
       setCommandsEnabled(true);
       watchMedia(deviceId);
+      watchCommands(deviceId);
 
       el("deviceName").textContent = d.name || "My phone";
       renderBattery(d.battery);
-      renderLastCommand(d.command);
       renderSimCarrier(d.simCarrier);
       renderSimAlert(d.simAlert);
 
@@ -182,10 +186,66 @@ function renderBattery(battery) {
   el("batteryText").textContent = known ? pct + "%" : "—";
 }
 
-function renderLastCommand(command) {
-  if (!command || !command.type) { el("lastCommand").textContent = "—"; return; }
-  const status = command.status || "pending";
-  el("lastCommand").textContent = `${command.type} · ${status}`;
+// --- Command activity log (fix #9) ------------------------------------------
+// Each command is its own doc under devices/{id}/commands, so we keep history.
+// Ordered newest-first; drives both the "Last command" stat and the log list.
+const CMD_LABEL = {
+  ring: "🔔 Ring", ringstop: "🔕 Stop ring", locate: "📍 Locate",
+  lock: "🔒 Lock", photo: "📷 Photo", speak: "🗣️ Speak",
+};
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Derive a display status resilient to the relay("sent") vs phone("done") race:
+// the phone stamps doneAt whenever it finishes, so doneAt wins.
+function displayStatus(cmd) {
+  if (cmd.status === "failed") return "failed";
+  if (cmd.doneAt) return "done";
+  if (cmd.status === "sent" || cmd.sentAt) return "sent";
+  return cmd.status || "pending";
+}
+
+function watchCommands(id) {
+  if (cmdDeviceId === id && unsubCommands) return;
+  if (unsubCommands) { unsubCommands(); unsubCommands = null; }
+  cmdDeviceId = id;
+  unsubCommands = db.collection("users").doc(uid)
+    .collection("devices").doc(id)
+    .collection("commands")
+    .orderBy("createdAt", "desc")
+    .limit(15)
+    .onSnapshot((snap) => {
+      // "estimate" gives a just-created command a local time so it sorts/shows
+      // immediately instead of a null pending serverTimestamp.
+      const cmds = snap.docs.map((d) => d.data({ serverTimestamps: "estimate" }));
+      renderCommandLog(cmds);
+    }, (err) => {
+      showToast("Command log error: " + err.message);
+    });
+}
+
+function renderCommandLog(cmds) {
+  if (!cmds.length) {
+    el("lastCommand").textContent = "—";
+    el("cmdLog").innerHTML = `<li class="cmd-log-empty muted small">No commands yet.</li>`;
+    return;
+  }
+  const newest = cmds[0];
+  el("lastCommand").textContent = `${esc(newest.type || "?")} · ${displayStatus(newest)}`;
+  el("cmdLog").innerHTML = cmds.map((c) => {
+    const label = CMD_LABEL[c.type] || esc(c.type || "command");
+    const st = displayStatus(c);
+    const when = c.createdAt && c.createdAt.toDate ? relativeTime(c.createdAt.toDate()) : "";
+    const err = st === "failed" && c.error ? ` · ${esc(c.error)}` : "";
+    return `<li class="cmd-log-row">
+      <span class="cmd-log-type">${label}</span>
+      <span class="cmd-log-status status-${st}">${st}</span>
+      <span class="cmd-log-time muted small">${when}${err}</span>
+    </li>`;
+  }).join("");
 }
 
 function renderLastSeen() {
@@ -243,17 +303,17 @@ document.querySelectorAll(".cmd[data-cmd]").forEach((btn) => {
 
 function sendCommand(type, extra = {}) {
   if (!uid || !deviceId) { showToast("No device to command yet."); return; }
+  // Each command is its own document (fix #9) — full history, per-command status.
   db.collection("users").doc(uid).collection("devices").doc(deviceId)
-    .update({
-      command: Object.assign(
-        {
-          type,
-          status: "pending",
-          createdAt: firebase.firestore.FieldValue.serverTimestamp()
-        },
-        extra
-      )
-    })
+    .collection("commands")
+    .add(Object.assign(
+      {
+        type,
+        status: "pending",
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      },
+      extra
+    ))
     .then(() => showToast(`"${type}" sent — waiting for the phone to act.`))
     .catch((err) => showToast("Couldn't send: " + err.message));
 }

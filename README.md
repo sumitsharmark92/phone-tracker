@@ -20,7 +20,8 @@ What's here now:
   commands are live: Ring / Stop ring / Locate / Lock / **Take photo** / **Speak**
   (type a message or record a 5-second clip). The latest returned photo shows
   under the map, the current SIM carrier shows in the status row, and a
-  **SIM-change banner** appears if the phone reports a different SIM.
+  **SIM-change banner** appears if the phone reports a different SIM. A live
+  **activity log** lists each command with its real status (pending → sent → done).
 - **Command relay** — the bridge that makes commands actually reach the phone,
   in two interchangeable forms: `functions/` (Cloud Function, needs Blaze) and
   `relay/` (standalone script, no Blaze). See "Command loop" below.
@@ -68,6 +69,7 @@ app/src/main/java/com/example/tracker/
     TrackerMessagingService.kt  FCM receiver: parse + hand off only
   command/
     CommandService.kt        shortService FGS: ring / lock / speak (clip or TTS)
+    CommandAck.kt            Writes executed-ack (done/failed) back to the command doc
   media/
     MediaUploader.kt         Uploads a photo/clip to Storage + writes a media doc
   photo/
@@ -87,7 +89,7 @@ app/src/main/java/com/example/tracker/
 order (foreground location → background → notifications → camera) → start
 `LocationService` + schedule `LocationUploadWorker`.
 
-### Firestore shape (unchanged from the roadmap)
+### Firestore shape
 ```
 users/{uid}/devices/{deviceId}
   name, fcmToken, lastSeen, battery, lastLocation {lat,lng,time}
@@ -95,32 +97,41 @@ users/{uid}/devices/{deviceId}
   simAlert             { fromCarrier, toCarrier, changedAt } // set on a SIM change
   locations/{autoId}   { lat, lng, time, accuracy }     // history trail
   media/{autoId}       { type, url, time }               // photo / voice clip
+  commands/{autoId}    { type, status, createdAt,        // fix #9: one doc per command
+                         url?, text?, sentAt?, doneAt?, error? }  // = activity log
 ```
+
+> Status: `pending` → `sent` (relay pushed it) → `done` (phone executed) / `failed`.
+> Before fix #9 this was a single overwriting `command` field on the device doc;
+> now each command is its own document, which gives the dashboard a full history.
 
 ## Command loop (end to end)
 
 ```
-Dashboard button  ──(write command.status = "pending")──►  Firestore device doc
+Dashboard button ──(add commands/{id}  status:"pending")──►  Firestore
                                                                    │
-                                   relay (Cloud Function OR relay/ script)
+                                 relay (Cloud Function OR relay/ script)
+                                 fires on command CREATE, reads device fcmToken
                                                                    │
-                                   send high-priority FCM data message
+                       send high-priority FCM data message (carries commandId)
+                                 then set commands/{id} status:"sent"
                                                                    ▼
                               Phone: TrackerMessagingService.onMessageReceived
                                                                    │
-                                   hands off to CommandService (ring/lock/…)
+                        routes to CommandService / PhotoCaptureService / LocationService
                                                                    │
-        relay writes command.status = "done"  ◄── (or "failed")   │
+                       after acting, phone writes commands/{id} status:"done"
+                                 (or "failed", via CommandAck)      │
                      │                                             │
-        Dashboard onSnapshot flips the status live  ◄─────────────┘
+        Dashboard onSnapshot updates the activity log live  ◄──────┘
 ```
 
 - **Pick one relay.** `relay/` (no Blaze) to test today; `functions/` (Blaze)
-  for the deployed project. Both write/read the same `command` field, so the
-  phone and dashboard are identical either way.
-- **`done` = push sent**, not phone-executed (see `functions/README.md`). For a
-  true executed-ack, have Phase 5's handlers write the status back after acting.
-  For `locate`, the moving map marker is your real round-trip signal.
+  for the deployed project. Both watch the `commands` subcollection and write the
+  same statuses, so the phone and dashboard are identical either way.
+- **`sent` = push accepted by FCM; `done` = the phone executed it** (fix #9's
+  executed-ack, written by `CommandAck`). The dashboard treats `doneAt` as
+  authoritative. For `locate`, the moving map marker is also a real round-trip signal.
 - **High-priority FCM** (`android: { priority: "high" }`) is set in the relay,
   server-side — it's the Doze-wake knob your latency test measures.
 
@@ -191,6 +202,33 @@ changes (a hot swap without reboot).
 No Firestore/Storage rules change — `simCarrier`/`simAlert` live on the existing
 device doc, already owner-only.
 
+## Activity log & command model (fix #9)
+
+The roadmap draft kept a single `command` field on the device doc and
+overwrote it each time — so only the latest command existed and a quick
+double-tap could clobber the previous one. Now **each command is its own
+document** under `devices/{id}/commands/{autoId}`, which fixes that and gives a
+real **activity log** for free.
+
+**Status lifecycle:** `pending` (dashboard created it) → `sent` (relay delivered
+the push) → `done` (the phone actually carried it out) / `failed`.
+
+- The relay (`functions/` or `relay/`) now fires on command **create**, reads the
+  device's `fcmToken`, sends FCM with the `commandId`, and sets `sent`/`failed`.
+- The phone acks the real outcome with **`CommandAck`** after acting:
+  - `ring` / `ringstop` → `done` once handled.
+  - `lock` → `done`, or `failed` ("device admin not enabled").
+  - `speak` → `done` when the clip/TTS **finishes**, `failed` on a playback/TTS error.
+  - `photo` → `done` only after the upload succeeds, else `failed`.
+  - `locate` → `done` when a fix returns (the moving map marker is the real signal).
+- The dashboard treats **`doneAt` as authoritative**, so if the relay's `sent`
+  write happens to land after the phone's `done`, the log still shows `done`.
+- No rules change: the `commands` subcollection sits under the owner-only
+  `users/{uid}` subtree.
+
+The failed-unlock auto-photo (Phase 7) passes no `commandId`, so it just captures
+and uploads without an activity-log row — it isn't a dashboard command.
+
 ## Fixes applied vs. the roadmap draft
 
 | # | Problem in draft | Fix here |
@@ -203,7 +241,7 @@ device doc, already owner-only.
 | 6 | FCM Doze wake | documented: server must send `android: {priority:"high"}` (Cloud Function) |
 | 7 | BootReceiver location FGS on Android 14 | only starts when consent+login+permission already present; documented limit |
 | 8 | Manifest missing camera FGS perm + runtime notifications | `FOREGROUND_SERVICE_CAMERA` added; `POST_NOTIFICATIONS` requested at runtime |
-| 9 | Single overwriting `command` field | will model commands with id+status (gives the activity-log extra) |
+| 9 | Single overwriting `command` field | **Done:** per-command docs in a `commands/{autoId}` subcollection with `pending→sent→done/failed` status + `CommandAck` executed-ack; dashboard shows a live **activity log**. Relay fires on command CREATE. |
 
 ## FCM latency test plan (for the "real-world latency" measurement you wanted)
 

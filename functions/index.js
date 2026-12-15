@@ -1,20 +1,21 @@
 /**
  * Device Guardian — command relay (Cloud Function, 2nd gen)
  *
- * Watches each device document. When the dashboard writes a command with
- * status "pending", this sends a HIGH-PRIORITY FCM data message to the
- * device's fcmToken, then flips the command to "done" (or "failed") so the
- * dashboard reflects the round trip.
+ * Fix #9 — commands are now their own documents under
+ *   users/{uid}/devices/{deviceId}/commands/{commandId}
+ * so each has a stable id and status, and the dashboard keeps a full history
+ * (activity log). This triggers on CREATE of a command (not on every device-doc
+ * write), sends a HIGH-PRIORITY FCM data message carrying the commandId, and
+ * marks the command "sent" (or "failed"). The phone then writes "done"/"failed"
+ * back to the same doc once it actually carries the command out (CommandAck).
  *
- * Security: this uses the function's OWN service account via Application
- * Default Credentials (initializeApp() with no args). There is NO key file —
- * nothing to leak, nothing to keep out of git.
+ * Security: uses the function's OWN service account via Application Default
+ * Credentials (initializeApp() with no args). There is NO key file.
  *
- * Note on delivery: `android: { priority: "high" }` is what lets the message
- * wake the app from Doze. It is set HERE, server-side — the client can't force
- * it. This is the knob your FCM-latency test depends on.
+ * Delivery: `android: { priority: "high" }` is what lets the message wake the
+ * app from Doze. It is set HERE, server-side — the client can't force it.
  */
-const { onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { initializeApp } = require("firebase-admin/app");
 const { getMessaging } = require("firebase-admin/messaging");
 const { FieldValue } = require("firebase-admin/firestore");
@@ -22,25 +23,26 @@ const logger = require("firebase-functions/logger");
 
 initializeApp();
 
-exports.relayCommand = onDocumentUpdated(
-  "users/{uid}/devices/{deviceId}",
+exports.relayCommand = onDocumentCreated(
+  "users/{uid}/devices/{deviceId}/commands/{commandId}",
   async (event) => {
-    const after = event.data?.after?.data();
-    if (!after) return;
+    const snap = event.data;
+    if (!snap) return;
 
-    const cmd = after.command;
-    // Only act on a freshly pending command. Our own write below sets the
-    // status to "done"/"failed", so the re-trigger returns here — no loop.
+    const cmd = snap.data();
+    // Only act on a freshly created, still-pending command.
     if (!cmd || cmd.status !== "pending") return;
 
-    const ref = event.data.after.ref;
-    const token = after.fcmToken;
+    // The fcmToken lives on the parent device doc (commands -> device).
+    const deviceRef = snap.ref.parent.parent;
+    const deviceSnap = await deviceRef.get();
+    const token = deviceSnap.get("fcmToken");
 
     if (!token) {
       logger.warn(`No fcmToken for device ${event.params.deviceId}`);
-      await ref.update({
-        "command.status": "failed",
-        "command.error": "no fcmToken on device",
+      await snap.ref.update({
+        status: "failed",
+        error: "no fcmToken on device",
       });
       return;
     }
@@ -53,22 +55,24 @@ exports.relayCommand = onDocumentUpdated(
         type: String(cmd.type || ""),
         url: cmd.url ? String(cmd.url) : "",
         text: cmd.text ? String(cmd.text) : "",
+        commandId: event.params.commandId,
       },
       android: { priority: "high" },
     };
 
     try {
       const messageId = await getMessaging().send(message);
-      logger.info(`Relayed "${cmd.type}" to ${event.params.deviceId}`, { messageId });
-      await ref.update({
-        "command.status": "done",
-        "command.sentAt": FieldValue.serverTimestamp(),
+      logger.info(`Relayed "${cmd.type}" (${event.params.commandId})`, { messageId });
+      // "sent" = push accepted by FCM. The phone writes "done" when it executes.
+      await snap.ref.update({
+        status: "sent",
+        sentAt: FieldValue.serverTimestamp(),
       });
     } catch (err) {
       logger.error("FCM send failed", err);
-      await ref.update({
-        "command.status": "failed",
-        "command.error": String(err?.message || err),
+      await snap.ref.update({
+        status: "failed",
+        error: String(err?.message || err),
       });
     }
   }

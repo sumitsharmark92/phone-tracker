@@ -62,11 +62,12 @@ class CommandService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         startAsForeground()
 
+        val commandId = intent?.getStringExtra(EXTRA_COMMAND_ID)
         when (intent?.getStringExtra(EXTRA_TYPE)) {
-            "ring" -> ring()
-            "ringstop" -> stopRinging()
-            "lock" -> lock()
-            "speak" -> speak(intent.getStringExtra("url"), intent.getStringExtra("text"))
+            "ring" -> { ring(); CommandAck.ack(this, commandId, "done") }
+            "ringstop" -> { stopRinging(); CommandAck.ack(this, commandId, "done") }
+            "lock" -> lock(commandId)
+            "speak" -> speak(intent.getStringExtra("url"), intent.getStringExtra("text"), commandId)
         }
 
         stopIfIdle()
@@ -119,27 +120,32 @@ class CommandService : LifecycleService() {
 
     // --- Lock -----------------------------------------------------------------
 
-    private fun lock() {
-        val dpm = getSystemService(DevicePolicyManager::class.java) ?: return
-        if (dpm.isAdminActive(AdminReceiver.component(this))) {
-            runCatching { dpm.lockNow() }
+    private fun lock(commandId: String?) {
+        val dpm = getSystemService(DevicePolicyManager::class.java)
+        if (dpm != null && dpm.isAdminActive(AdminReceiver.component(this))) {
+            val ok = runCatching { dpm.lockNow() }.isSuccess
+            CommandAck.ack(this, commandId, if (ok) "done" else "failed",
+                if (ok) null else "lockNow failed")
+        } else {
+            // Admin isn't active — the owner enables Device Admin during
+            // onboarding (HomeActivity). Report why, so the log isn't silent.
+            CommandAck.ack(this, commandId, "failed", "device admin not enabled")
         }
-        // If admin isn't active there's nothing to do here — the owner enables
-        // Device Admin during onboarding (HomeActivity).
     }
 
     // --- Speak (Phase 6) ------------------------------------------------------
 
-    private fun speak(url: String?, text: String?) {
+    private fun speak(url: String?, text: String?, commandId: String?) {
         maxAlarmVolume()
         when {
-            !url.isNullOrBlank() -> playClip(url)
-            !text.isNullOrBlank() -> speakText(text)
+            !url.isNullOrBlank() -> playClip(url, commandId)
+            !text.isNullOrBlank() -> speakText(text, commandId)
+            else -> CommandAck.ack(this, commandId, "failed", "no url or text")
         }
     }
 
     /** Stream a recorded voice clip (https URL from Firebase Storage). */
-    private fun playClip(url: String) {
+    private fun playClip(url: String, commandId: String?) {
         stopSpeakClip()
         val player = MediaPlayer()
         speakPlayer = player
@@ -150,8 +156,12 @@ class CommandService : LifecycleService() {
                 .build()
         )
         player.setOnPreparedListener { it.start() }
-        player.setOnCompletionListener { stopSpeakClip(); stopIfIdle() }
-        player.setOnErrorListener { _, _, _ -> stopSpeakClip(); stopIfIdle(); true }
+        player.setOnCompletionListener {
+            stopSpeakClip(); CommandAck.ack(this, commandId, "done"); stopIfIdle()
+        }
+        player.setOnErrorListener { _, _, _ ->
+            stopSpeakClip(); CommandAck.ack(this, commandId, "failed", "playback error"); stopIfIdle(); true
+        }
 
         try {
             player.setDataSource(url)
@@ -159,12 +169,12 @@ class CommandService : LifecycleService() {
             handler.removeCallbacks(speakTimeout)
             handler.postDelayed(speakTimeout, SPEAK_TIMEOUT_MS)
         } catch (e: Exception) {
-            stopSpeakClip(); stopIfIdle()
+            stopSpeakClip(); CommandAck.ack(this, commandId, "failed", "bad audio url"); stopIfIdle()
         }
     }
 
     /** Speak a text message via on-device TTS, on the alarm channel. */
-    private fun speakText(text: String) {
+    private fun speakText(text: String, commandId: String?) {
         // Tear down any previous engine before starting a new one.
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
@@ -175,6 +185,7 @@ class CommandService : LifecycleService() {
             val engine = tts
             if (status != TextToSpeech.SUCCESS || engine == null) {
                 ttsSpeaking = false
+                CommandAck.ack(this, commandId, "failed", "tts init failed")
                 handler.post { stopIfIdle() }
                 return@TextToSpeech
             }
@@ -189,11 +200,13 @@ class CommandService : LifecycleService() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
                     ttsSpeaking = false
+                    CommandAck.ack(this@CommandService, commandId, "done")
                     handler.post { stopIfIdle() }
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     ttsSpeaking = false
+                    CommandAck.ack(this@CommandService, commandId, "failed", "tts error")
                     handler.post { stopIfIdle() }
                 }
             })
@@ -201,6 +214,7 @@ class CommandService : LifecycleService() {
             val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE_ID)
             if (result != TextToSpeech.SUCCESS) {
                 ttsSpeaking = false
+                CommandAck.ack(this, commandId, "failed", "tts speak failed")
                 handler.post { stopIfIdle() }
             }
             // Safety net: don't linger forever if onDone never arrives.
@@ -278,6 +292,7 @@ class CommandService : LifecycleService() {
     companion object {
         private const val NOTIF_ID = 2
         private const val EXTRA_TYPE = "cmd_type"
+        private const val EXTRA_COMMAND_ID = "cmd_id"
         private const val RING_TIMEOUT_MS = 90_000L   // under the ~3-min shortService limit
         private const val SPEAK_TIMEOUT_MS = 120_000L // stall guard for clip / TTS
         private const val UTTERANCE_ID = "speak"
@@ -287,6 +302,7 @@ class CommandService : LifecycleService() {
                 .putExtra(EXTRA_TYPE, type)
             data["url"]?.let { intent.putExtra("url", it) }
             data["text"]?.let { intent.putExtra("text", it) }
+            data["commandId"]?.let { intent.putExtra(EXTRA_COMMAND_ID, it) }
             ContextCompat.startForegroundService(context, intent)
         }
     }

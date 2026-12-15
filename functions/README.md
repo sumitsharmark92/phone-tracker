@@ -1,8 +1,11 @@
 # Command relay — Cloud Function
 
-Watches `users/{uid}/devices/{deviceId}`; on a `command.status == "pending"`
-write, sends a high-priority FCM data message to the device and flips the
-command to `done`/`failed`.
+Triggers on CREATE of a command document under
+`users/{uid}/devices/{deviceId}/commands/{commandId}` (fix #9). For a `pending`
+command it reads the parent device's `fcmToken`, sends a high-priority FCM data
+message carrying the `commandId`, and marks the command `sent` (or `failed`).
+The phone writes `done`/`failed` back to the same doc once it carries the
+command out.
 
 ## Requires the Blaze plan
 
@@ -25,23 +28,28 @@ firebase deploy --only functions
 No service-account key needed: the function authenticates as its own service
 account (Application Default Credentials). Nothing secret lives in this folder.
 
-## How "done" is defined (read this)
+## Command status lifecycle (read this)
 
-`done` means **the push was accepted by FCM**, not that the phone executed the
-command. For a true end-to-end ack, Phase 5's handlers on the phone should write
-the status back (e.g. `acknowledged`) after acting. For `locate`, you already
-get a real round-trip signal: the map marker moves when the fix uploads.
+```
+pending   dashboard created the command doc
+  → sent  this relay delivered the push to FCM        (sets status + sentAt)
+  → done  the PHONE actually carried it out            (CommandAck, sets doneAt)
+  → failed  relay couldn't send (no token/FCM error) OR the phone reported failure
+```
+
+`sent` is only "push accepted by FCM". The real end-to-end ack is `done`, which
+the phone writes via `CommandAck` after executing (fix #9 made this possible by
+giving each command a stable id). The dashboard treats `doneAt` as authoritative,
+so a late `sent` write can't mask a `done`.
 
 ## Latency test hook
 
-Each successful relay stamps `command.sentAt` (server time). Compare it with the
-phone-side `receivedAt` (logged in `TrackerMessagingService.onMessageReceived`)
+Each successful relay stamps `sentAt` (server time) on the command. Compare it
+with the phone-side `receivedAt` (logged in `TrackerMessagingService.onMessageReceived`)
 to measure true push latency across the device states in the main README.
 
-## Efficiency note (later refinement)
+## Efficiency
 
-This triggers on every write to the device doc — including the once-a-minute
-location summary — and returns early when there's no pending command. Harmless
-and well inside the free tier. When we add the activity log (fix #9), moving
-commands to a `commands/{autoId}` subcollection with `onDocumentCreated` makes
-this fire only on real commands and keeps full history.
+Now that commands are their own documents, this fires only on a real command —
+not on the once-a-minute location summary — and keeps full history for the
+dashboard's activity log.
