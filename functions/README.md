@@ -42,11 +42,15 @@ the phone writes via `CommandAck` after executing (fix #9 made this possible by
 giving each command a stable id). The dashboard treats `doneAt` as authoritative,
 so a late `sent` write can't mask a `done`.
 
-## Latency test hook
+## Latency measurement
 
-Each successful relay stamps `sentAt` (server time) on the command. Compare it
-with the phone-side `receivedAt` (logged in `TrackerMessagingService.onMessageReceived`)
-to measure true push latency across the device states in the main README.
+Each successful relay stamps `sentAt` (Firestore server time) on the command.
+The phone then stamps `receivedAt` (device time) + `fcmSentTime` (FCM server
+time) in `onMessageReceived`, and `doneAt` when it executes. The dashboard reads
+these off the command doc and shows relay / push~ / round-trip latency, with a
+skew-free **round-trip** median+worst summary. See the main README's
+"FCM latency measurement" section. Phone-side also logs to Logcat
+(`adb logcat -s FcmLatency`).
 
 ## Efficiency
 

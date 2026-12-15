@@ -227,10 +227,57 @@ function watchCommands(id) {
     });
 }
 
+// --- FCM latency (README "latency test plan") -------------------------------
+// Firestore server timestamps (createdAt/sentAt/doneAt) share one clock, so
+// deltas between them are skew-free. receivedAt (device) and fcmSentTime (FCM)
+// are different clocks, so the "push" leg is marked ~ and hidden if it comes out
+// negative (clock skew) rather than showing a misleading number.
+function tsToMs(v) {
+  if (v == null) return null;
+  if (typeof v === "number") return v;
+  if (typeof v.toMillis === "function") return v.toMillis();
+  if (typeof v.toDate === "function") return v.toDate().getTime();
+  return null;
+}
+
+function fmtDur(ms) {
+  if (ms == null || ms < 0) return null;
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+// Skew-free end-to-end latency: both stamps are Firestore server time.
+function roundTripMs(c) {
+  const created = tsToMs(c.createdAt), done = tsToMs(c.doneAt);
+  return created != null && done != null ? done - created : null;
+}
+
+function latencyParts(c) {
+  const created = tsToMs(c.createdAt), sent = tsToMs(c.sentAt),
+    recv = tsToMs(c.receivedAt), done = tsToMs(c.doneAt);
+  const parts = [];
+  let d;
+  if (created != null && sent != null && (d = fmtDur(sent - created))) parts.push(`relay ${d}`);
+  if (sent != null && recv != null && (d = fmtDur(recv - sent))) parts.push(`push ~${d}`);
+  if (created != null && done != null && (d = fmtDur(done - created))) parts.push(`round-trip ${d}`);
+  return parts;
+}
+
+function renderLatencySummary(cmds) {
+  const rts = cmds.map(roundTripMs).filter((v) => v != null && v >= 0).sort((a, b) => a - b);
+  const box = el("latencySummary");
+  if (!rts.length) { box.hidden = true; return; }
+  const median = rts[Math.floor((rts.length - 1) / 2)];
+  const worst = rts[rts.length - 1];
+  box.textContent =
+    `Round-trip latency (last ${rts.length}, skew-free): median ${fmtDur(median)}, worst ${fmtDur(worst)}`;
+  box.hidden = false;
+}
+
 function renderCommandLog(cmds) {
   if (!cmds.length) {
     el("lastCommand").textContent = "—";
     el("cmdLog").innerHTML = `<li class="cmd-log-empty muted small">No commands yet.</li>`;
+    el("latencySummary").hidden = true;
     return;
   }
   const newest = cmds[0];
@@ -240,12 +287,19 @@ function renderCommandLog(cmds) {
     const st = displayStatus(c);
     const when = c.createdAt && c.createdAt.toDate ? relativeTime(c.createdAt.toDate()) : "";
     const err = st === "failed" && c.error ? ` · ${esc(c.error)}` : "";
+    const lat = latencyParts(c);
+    const latLine = lat.length
+      ? `<div class="cmd-log-lat muted small">${esc(lat.join(" · "))}</div>` : "";
     return `<li class="cmd-log-row">
-      <span class="cmd-log-type">${label}</span>
-      <span class="cmd-log-status status-${st}">${st}</span>
-      <span class="cmd-log-time muted small">${when}${err}</span>
+      <div class="cmd-log-main">
+        <span class="cmd-log-type">${label}</span>
+        <span class="cmd-log-status status-${st}">${st}</span>
+        <span class="cmd-log-time muted small">${when}${err}</span>
+      </div>
+      ${latLine}
     </li>`;
   }).join("");
+  renderLatencySummary(cmds);
 }
 
 function renderLastSeen() {
