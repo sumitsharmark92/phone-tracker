@@ -116,7 +116,7 @@ html, body {
 }
 .status {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -141,6 +141,22 @@ html, body {
   background: var(--border); color: var(--muted);
   padding: 2px 6px; border-radius: 999px;
 }
+
+/* ---------- SIM-change alert ---------- */
+.sim-alert {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.sim-alert-icon { font-size: 1.3rem; line-height: 1; }
+.sim-alert-body { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; }
+.sim-alert-body strong { color: var(--danger); }
+.sim-alert .btn { flex: 0 0 auto; }
 
 /* ---------- Speak panel ---------- */
 .speak-panel {
