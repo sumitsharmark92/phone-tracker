@@ -3,6 +3,7 @@ package com.example.tracker.messaging
 import com.example.tracker.command.CommandService
 import com.example.tracker.device.DeviceRegistrar
 import com.example.tracker.location.LocationService
+import com.example.tracker.photo.PhotoCaptureService
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -27,10 +28,14 @@ class TrackerMessagingService : FirebaseMessagingService() {
             // Lightweight: a one-off location fix can go straight to the location service.
             "locate" -> LocationService.locateNow(this)
 
-            // Everything else runs on a short-lived foreground service (audio/
+            // Silent photo needs a CAMERA-type foreground service (Phase 7), so
+            // it goes to its own service rather than the shortService one.
+            "photo" -> PhotoCaptureService.start(this)
+
+            // Ring / lock / speak run on a short-lived foreground service (audio/
             // lock can't run from this callback). A high-priority FCM message
             // grants the background-FGS-start exemption this relies on.
-            "ring", "ringstop", "lock", "photo", "speak" ->
+            "ring", "ringstop", "lock", "speak" ->
                 CommandService.dispatch(this, type, message.data)
         }
     }

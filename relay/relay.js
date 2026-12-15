@@ -76,6 +76,7 @@ async function handle(doc) {
     data: {
       type: String(cmd.type || ""),
       url: cmd.url ? String(cmd.url) : "",
+      text: cmd.text ? String(cmd.text) : "",
     },
     android: { priority: "high" },
   };

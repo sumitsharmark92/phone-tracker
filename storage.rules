@@ -1,0 +1,13 @@
+rules_version = '2';
+
+// Firebase Storage holds the phone's photos (Phase 7) and voice clips (Phase 6),
+// laid out as {uid}/{type}/{filename} — matching MediaUploader on the phone and
+// the dashboard's voice upload. Each owner can read and write ONLY their own
+// {uid} subtree; nobody can read anyone else's media.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{uid}/{allPaths=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}
