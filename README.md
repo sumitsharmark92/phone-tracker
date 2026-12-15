@@ -15,10 +15,12 @@ What's here now:
   alarm volume), and **silent `photo`** (Phase 7 — front camera, no preview, via
   a dedicated camera-type service). Device Admin is enabled during first-run
   onboarding; it also watches for repeated failed unlocks to snap a photo.
+  Plus a **SIM-change alert** (best-effort, no new permission — see below).
 - **Web dashboard** (`web/`) — login, live Leaflet map, and command buttons. All
   commands are live: Ring / Stop ring / Locate / Lock / **Take photo** / **Speak**
   (type a message or record a 5-second clip). The latest returned photo shows
-  under the map.
+  under the map, the current SIM carrier shows in the status row, and a
+  **SIM-change banner** appears if the phone reports a different SIM.
 - **Command relay** — the bridge that makes commands actually reach the phone,
   in two interchangeable forms: `functions/` (Cloud Function, needs Blaze) and
   `relay/` (standalone script, no Blaze). See "Command loop" below.
@@ -71,6 +73,10 @@ app/src/main/java/com/example/tracker/
   photo/
     PhotoCaptureService.kt   Phase 7: camera-type FGS, silent front-camera capture
   admin/AdminReceiver.kt     Device Admin: force-lock + watch-login (auto-photo)
+  sim/
+    SimInfo.kt               Best-effort SIM fingerprint (non-privileged fields)
+    SimStateStore.kt         Trusted-SIM baseline + last-alerted bookkeeping
+    SimChangeMonitor.kt      Compare + raise simAlert + trigger a location fix
   boot/BootReceiver.kt       Restart tracking after reboot (with Android 14 caveat)
   ui/
     RouterActivity.kt   ConsentActivity.kt   LoginActivity.kt   HomeActivity.kt
@@ -85,6 +91,8 @@ order (foreground location → background → notifications → camera) → star
 ```
 users/{uid}/devices/{deviceId}
   name, fcmToken, lastSeen, battery, lastLocation {lat,lng,time}
+  simCarrier           "<current carrier name>"          // live, shown on dashboard
+  simAlert             { fromCarrier, toCarrier, changedAt } // set on a SIM change
   locations/{autoId}   { lat, lng, time, accuracy }     // history trail
   media/{autoId}       { type, url, time }               // photo / voice clip
 ```
@@ -151,6 +159,37 @@ Firestore). Enable **Storage** in the Firebase console first.
   from a dark pocket is black. The capture still succeeds; it just isn't useful.
 - *Offline*: an upload started with no connection completes when the phone
   reconnects (Firebase Storage/Firestore offline behavior).
+
+## SIM-change alert
+
+If the SIM in the phone changes, the dashboard shows a banner ("Was *X*, now
+*Y*") and the phone requests an immediate location fix.
+
+**How it works.** `SimInfo` builds a best-effort fingerprint from the SIM's
+operator code (MCC+MNC) and carrier id. `SimStateStore` trusts the first SIM it
+sees at setup as the baseline. `SimChangeMonitor` compares on each check and, on
+a change, writes `simAlert` to the device doc and calls `LocationService.locateNow`.
+Checks run: once when the location service starts (so a swap-then-reboot is caught
+as the phone comes back up), and from a runtime receiver for live SIM-state
+changes (a hot swap without reboot).
+
+**Honest limitations (put these in the report — they're the interesting part):**
+- The *unique* SIM identifiers (ICCID / IMSI) need `READ_PRIVILEGED_PHONE_STATE`,
+  a **signature/system permission a normal app can't hold since Android 10**. So
+  detection uses only the carrier-level fields a normal app may still read. It
+  reliably catches a swap to a **different carrier** (the common theft case) but
+  can **miss a swap to another SIM on the same carrier**.
+- It reflects the **default SIM** on a dual-SIM phone.
+- No alert fires while the SIM is simply **absent** (the reboot window) — only a
+  *different present* SIM counts, so a normal reboot won't false-alarm.
+- Deliberately adds **no new permission**: the readable fields used here need
+  neither `READ_PHONE_STATE` nor a privileged grant, so the consent surface is
+  unchanged (the consent screen already discloses "watch for a SIM change").
+- Re-trusting a new SIM as the baseline is phone-side only right now; a dashboard
+  "this SIM is mine" control is a sensible follow-up.
+
+No Firestore/Storage rules change — `simCarrier`/`simAlert` live on the existing
+device doc, already owner-only.
 
 ## Fixes applied vs. the roadmap draft
 

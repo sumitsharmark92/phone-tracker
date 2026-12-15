@@ -33,6 +33,8 @@ let unsubMedia = null;
 let mediaDeviceId = null;
 let lastSeenDate = null;
 let mediaRecorder = null;
+let currentSimAlertMs = null;   // changedAt (ms) of the alert currently shown
+let simAlertDismissedAt = null; // changedAt (ms) up to which the user dismissed
 
 // --- Elements ---------------------------------------------------------------
 const el = (id) => document.getElementById(id);
@@ -70,7 +72,10 @@ auth.onAuthStateChanged((user) => {
     if (unsubscribe) { unsubscribe(); unsubscribe = null; }
     if (unsubMedia) { unsubMedia(); unsubMedia = null; }
     mediaDeviceId = null;
+    currentSimAlertMs = null;
+    simAlertDismissedAt = null;
     el("lastPhoto").hidden = true;
+    el("simAlert").hidden = true;
     el("speakPanel").hidden = true;
     el("speakToggle").setAttribute("aria-expanded", "false");
     appView.hidden = true;
@@ -115,6 +120,8 @@ function watchDevice() {
       el("deviceName").textContent = d.name || "My phone";
       renderBattery(d.battery);
       renderLastCommand(d.command);
+      renderSimCarrier(d.simCarrier);
+      renderSimAlert(d.simAlert);
 
       // Last seen
       lastSeenDate = d.lastSeen && d.lastSeen.toDate ? d.lastSeen.toDate() : null;
@@ -185,6 +192,35 @@ function renderLastSeen() {
   if (!lastSeenDate) { el("lastSeen").textContent = "—"; return; }
   el("lastSeen").textContent = relativeTime(lastSeenDate);
 }
+
+function renderSimCarrier(carrier) {
+  el("simCarrier").textContent = carrier || "—";
+}
+
+// Show the SIM-change banner unless the owner has dismissed this exact change.
+function renderSimAlert(alert) {
+  const banner = el("simAlert");
+  if (!alert || !alert.changedAt || !alert.changedAt.toDate) {
+    banner.hidden = true;
+    currentSimAlertMs = null;
+    return;
+  }
+  const when = alert.changedAt.toDate();
+  currentSimAlertMs = when.getTime();
+  if (simAlertDismissedAt && currentSimAlertMs <= simAlertDismissedAt) {
+    banner.hidden = true;
+    return;
+  }
+  const from = alert.fromCarrier || "the original SIM";
+  const to = alert.toCarrier || "a different SIM";
+  el("simAlertText").textContent = `Was “${from}”, now “${to}” · ${relativeTime(when)}`;
+  banner.hidden = false;
+}
+
+el("simAlertDismiss").addEventListener("click", () => {
+  if (currentSimAlertMs) simAlertDismissedAt = currentSimAlertMs;
+  el("simAlert").hidden = true;
+});
 
 // Keep "x min ago" fresh even without a new snapshot.
 setInterval(renderLastSeen, 30_000);

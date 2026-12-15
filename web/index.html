@@ -59,6 +59,17 @@
     <div id="map" class="map" role="region" aria-label="Device location map"></div>
 
     <section class="panel">
+      <!-- SIM-change alert. Shown when the phone reports a different SIM than the
+           one trusted at setup. Dismiss hides it until the next change. -->
+      <div id="simAlert" class="sim-alert" role="alert" hidden>
+        <span class="sim-alert-icon" aria-hidden="true">⚠️</span>
+        <div class="sim-alert-body">
+          <strong>SIM changed on this phone</strong>
+          <span id="simAlertText" class="small"></span>
+        </div>
+        <button id="simAlertDismiss" class="btn btn-ghost" type="button">Dismiss</button>
+      </div>
+
       <!-- Live status, driven entirely by the Firestore onSnapshot listener -->
       <div class="status">
         <div class="stat">
@@ -75,6 +86,10 @@
         <div class="stat">
           <span class="stat-label">Last command</span>
           <span id="lastCommand" class="stat-value">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">SIM</span>
+          <span id="simCarrier" class="stat-value">—</span>
         </div>
       </div>
 
