@@ -3,13 +3,16 @@ package com.example.tracker.location
 import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
 import android.os.Build
 import android.os.IBinder
+import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -19,6 +22,7 @@ import com.example.tracker.R
 import com.example.tracker.TrackerApp
 import com.example.tracker.data.AppDatabase
 import com.example.tracker.data.PendingLoc
+import com.example.tracker.sim.SimChangeMonitor
 import com.example.tracker.ui.RouterActivity
 import com.example.tracker.util.Battery
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -45,11 +49,35 @@ class LocationService : LifecycleService() {
 
     private lateinit var client: FusedLocationProviderClient
     private var tracking = false
+    private var simChecked = false
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             result.lastLocation?.let { save(it) }
         }
+    }
+
+    /** Catches a hot SIM swap (no reboot) while the service is running. */
+    private val simReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            checkSim()
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Runtime-registered (not manifest) so it isn't blocked by the implicit-
+        // broadcast restrictions; it only needs to listen while we're running.
+        // SIM_STATE_CHANGED is a protected system broadcast, so NOT_EXPORTED is fine.
+        val filter = IntentFilter().apply {
+            addAction("android.intent.action.SIM_STATE_CHANGED")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                addAction(TelephonyManager.ACTION_SIM_CARD_STATE_CHANGED)
+            }
+        }
+        ContextCompat.registerReceiver(
+            this, simReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -65,6 +93,13 @@ class LocationService : LifecycleService() {
         // single immediate fix without disturbing the periodic updates.
         if (intent?.action == ACTION_LOCATE_NOW) {
             locateNow()
+        }
+
+        // Check the SIM once per service start. This covers the main theft flow
+        // (SIM swapped while the phone is off, then it boots and we start here).
+        if (!simChecked) {
+            simChecked = true
+            checkSim()
         }
 
         // Only wire up location updates ONCE. A null-intent restart (START_STICKY)
@@ -130,7 +165,15 @@ class LocationService : LifecycleService() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
 
+    /** Best-effort SIM check off the main thread; writes queue offline if needed. */
+    private fun checkSim() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { SimChangeMonitor.check(this@LocationService) }
+        }
+    }
+
     override fun onDestroy() {
+        runCatching { unregisterReceiver(simReceiver) }
         if (tracking && ::client.isInitialized) client.removeLocationUpdates(callback)
         tracking = false
         super.onDestroy()

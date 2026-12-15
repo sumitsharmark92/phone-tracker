@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Minimal device-admin policy: only force-lock, which is all the remote
-     "lock" command needs. Keep the policy set as small as possible. -->
+<!-- Device-admin policy, kept as small as the features need:
+     - force-lock : the remote "lock" command (lockNow).
+     - watch-login: fires onPasswordFailed so Phase 7 can snap a photo after
+                    repeated wrong unlocks (disclosed in the consent screen).
+     Adding watch-login changes the admin policy set, so if admin was already
+     enabled before this build, the owner re-confirms it once. -->
 <device-admin xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-policies>
         <force-lock />
+        <watch-login />
     </uses-policies>
 </device-admin>

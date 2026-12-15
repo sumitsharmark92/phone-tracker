@@ -67,6 +67,15 @@
             android:foregroundServiceType="shortService"
             android:exported="false" />
 
+        <!-- Phase 7: silent front-camera capture. Camera-type foreground
+             service so CameraX has a LifecycleOwner and may use the camera from
+             the background (a high-priority FCM message grants the temporary
+             background-FGS-start exemption). No preview; ImageCapture is silent. -->
+        <service
+            android:name=".photo.PhotoCaptureService"
+            android:foregroundServiceType="camera"
+            android:exported="false" />
+
         <!-- Device Admin: grants force-lock for the remote "lock" command and
              acts as the anti-removal measure. Enabled once during onboarding. -->
         <receiver

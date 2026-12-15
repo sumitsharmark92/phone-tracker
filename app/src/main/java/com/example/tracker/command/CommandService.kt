@@ -12,6 +12,8 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -19,26 +21,42 @@ import androidx.lifecycle.LifecycleService
 import com.example.tracker.R
 import com.example.tracker.TrackerApp
 import com.example.tracker.admin.AdminReceiver
+import java.util.Locale
 
 /**
  * Runs remote commands off the FCM callback thread (fix #4).
  *
- * Phase 5 — ring + lock are real:
+ * Phase 5 — ring + lock:
  *  - ring(): forces the alarm stream to max and loops an alarm tone through
  *    USAGE_ALARM, so it is loud even on silent / Do Not Disturb. The player is
  *    held in a field (fix #5) so "ringstop" can stop it, and a safety timeout
  *    stops it on its own.
  *  - lock(): DevicePolicyManager.lockNow() via the active DeviceAdminReceiver.
  *
- * photo/speak remain Phase 6–7 stubs. This is a shortService foreground service
- * (ring/lock don't need camera/location to start); Phase 7's capture gets its
- * own camera-type service.
+ * Phase 6 — speak(): the dashboard either records a short clip (uploaded to
+ * Storage, passed here as a download URL) or sends text. A URL is streamed via
+ * MediaPlayer; text is spoken via TextToSpeech. Both play on USAGE_ALARM at max
+ * alarm volume, so the message is heard even on silent / DND.
+ *
+ * Phase 7's silent photo capture does NOT run here — it needs a camera-type
+ * foreground service (PhotoCaptureService), so TrackerMessagingService routes
+ * "photo" straight there.
+ *
+ * This is a shortService foreground service: ring/lock/speak don't need camera
+ * or location permission just to start on Android 14.
  */
 class CommandService : LifecycleService() {
 
     private val handler = Handler(Looper.getMainLooper())
+
     private var ringPlayer: MediaPlayer? = null
     private val ringTimeout = Runnable { stopRinging(); stopIfIdle() }
+
+    private var speakPlayer: MediaPlayer? = null
+    private val speakTimeout = Runnable { stopSpeakClip(); stopIfIdle() }
+
+    private var tts: TextToSpeech? = null
+    @Volatile private var ttsSpeaking = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -48,8 +66,7 @@ class CommandService : LifecycleService() {
             "ring" -> ring()
             "ringstop" -> stopRinging()
             "lock" -> lock()
-            "photo" -> photo()
-            "speak" -> speak(intent.getStringExtra("url"))
+            "speak" -> speak(intent.getStringExtra("url"), intent.getStringExtra("text"))
         }
 
         stopIfIdle()
@@ -61,15 +78,7 @@ class CommandService : LifecycleService() {
     private fun ring() {
         if (ringPlayer != null) return // already ringing
 
-        // Make it loud even if the phone was turned down.
-        runCatching {
-            val am = getSystemService(AUDIO_SERVICE) as AudioManager
-            am.setStreamVolume(
-                AudioManager.STREAM_ALARM,
-                am.getStreamMaxVolume(AudioManager.STREAM_ALARM),
-                0
-            )
-        }
+        maxAlarmVolume()
 
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -119,14 +128,119 @@ class CommandService : LifecycleService() {
         // Device Admin during onboarding (HomeActivity).
     }
 
-    // --- Later phases ---------------------------------------------------------
+    // --- Speak (Phase 6) ------------------------------------------------------
 
-    private fun photo() { /* TODO Phase 7: dedicated camera-type capture service */ }
-    private fun speak(url: String?) { /* TODO Phase 6: download + play at max volume */ }
+    private fun speak(url: String?, text: String?) {
+        maxAlarmVolume()
+        when {
+            !url.isNullOrBlank() -> playClip(url)
+            !text.isNullOrBlank() -> speakText(text)
+        }
+    }
+
+    /** Stream a recorded voice clip (https URL from Firebase Storage). */
+    private fun playClip(url: String) {
+        stopSpeakClip()
+        val player = MediaPlayer()
+        speakPlayer = player
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        player.setOnPreparedListener { it.start() }
+        player.setOnCompletionListener { stopSpeakClip(); stopIfIdle() }
+        player.setOnErrorListener { _, _, _ -> stopSpeakClip(); stopIfIdle(); true }
+
+        try {
+            player.setDataSource(url)
+            player.prepareAsync()
+            handler.removeCallbacks(speakTimeout)
+            handler.postDelayed(speakTimeout, SPEAK_TIMEOUT_MS)
+        } catch (e: Exception) {
+            stopSpeakClip(); stopIfIdle()
+        }
+    }
+
+    /** Speak a text message via on-device TTS, on the alarm channel. */
+    private fun speakText(text: String) {
+        // Tear down any previous engine before starting a new one.
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        tts = null
+
+        ttsSpeaking = true // set synchronously so stopIfIdle() keeps us alive during async init
+        tts = TextToSpeech(this) { status ->
+            val engine = tts
+            if (status != TextToSpeech.SUCCESS || engine == null) {
+                ttsSpeaking = false
+                handler.post { stopIfIdle() }
+                return@TextToSpeech
+            }
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            runCatching { engine.setLanguage(Locale.getDefault()) }
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    ttsSpeaking = false
+                    handler.post { stopIfIdle() }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    ttsSpeaking = false
+                    handler.post { stopIfIdle() }
+                }
+            })
+            maxAlarmVolume()
+            val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UTTERANCE_ID)
+            if (result != TextToSpeech.SUCCESS) {
+                ttsSpeaking = false
+                handler.post { stopIfIdle() }
+            }
+            // Safety net: don't linger forever if onDone never arrives.
+            handler.postDelayed({ if (ttsSpeaking) { ttsSpeaking = false; stopIfIdle() } }, SPEAK_TIMEOUT_MS)
+        }
+    }
+
+    private fun stopSpeakClip() {
+        handler.removeCallbacks(speakTimeout)
+        speakPlayer?.runCatching { stop() }
+        speakPlayer?.runCatching { release() }
+        speakPlayer = null
+    }
+
+    // --- Audio helpers --------------------------------------------------------
+
+    private fun maxAlarmVolume() {
+        runCatching {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            am.setStreamVolume(
+                AudioManager.STREAM_ALARM,
+                am.getStreamMaxVolume(AudioManager.STREAM_ALARM),
+                0
+            )
+        }
+    }
+
+    private fun stopAllAudio() {
+        stopRinging()
+        stopSpeakClip()
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        tts = null
+        ttsSpeaking = false
+    }
 
     // --- Lifecycle / foreground ----------------------------------------------
 
-    private fun isBusy(): Boolean = ringPlayer != null
+    private fun isBusy(): Boolean =
+        ringPlayer != null || speakPlayer != null || ttsSpeaking
 
     private fun stopIfIdle() {
         if (!isBusy()) {
@@ -152,24 +266,27 @@ class CommandService : LifecycleService() {
 
     /** API 34+: the system is about to end this short service — stop cleanly. */
     override fun onTimeout(startId: Int) {
-        stopRinging()
+        stopAllAudio()
         stopIfIdle()
     }
 
     override fun onDestroy() {
-        stopRinging()
+        stopAllAudio()
         super.onDestroy()
     }
 
     companion object {
         private const val NOTIF_ID = 2
         private const val EXTRA_TYPE = "cmd_type"
-        private const val RING_TIMEOUT_MS = 90_000L // under the ~3-min shortService limit
+        private const val RING_TIMEOUT_MS = 90_000L   // under the ~3-min shortService limit
+        private const val SPEAK_TIMEOUT_MS = 120_000L // stall guard for clip / TTS
+        private const val UTTERANCE_ID = "speak"
 
         fun dispatch(context: Context, type: String, data: Map<String, String>) {
             val intent = Intent(context, CommandService::class.java)
                 .putExtra(EXTRA_TYPE, type)
             data["url"]?.let { intent.putExtra("url", it) }
+            data["text"]?.let { intent.putExtra("text", it) }
             ContextCompat.startForegroundService(context, intent)
         }
     }

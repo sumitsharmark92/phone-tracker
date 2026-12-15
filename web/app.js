@@ -21,6 +21,7 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
+const storage = firebase.storage();
 
 // Shared state
 let uid = null;
@@ -28,7 +29,12 @@ let deviceId = null;
 let map = null;
 let marker = null;
 let unsubscribe = null;
+let unsubMedia = null;
+let mediaDeviceId = null;
 let lastSeenDate = null;
+let mediaRecorder = null;
+let currentSimAlertMs = null;   // changedAt (ms) of the alert currently shown
+let simAlertDismissedAt = null; // changedAt (ms) up to which the user dismissed
 
 // --- Elements ---------------------------------------------------------------
 const el = (id) => document.getElementById(id);
@@ -64,6 +70,14 @@ auth.onAuthStateChanged((user) => {
   if (!user) {
     uid = null;
     if (unsubscribe) { unsubscribe(); unsubscribe = null; }
+    if (unsubMedia) { unsubMedia(); unsubMedia = null; }
+    mediaDeviceId = null;
+    currentSimAlertMs = null;
+    simAlertDismissedAt = null;
+    el("lastPhoto").hidden = true;
+    el("simAlert").hidden = true;
+    el("speakPanel").hidden = true;
+    el("speakToggle").setAttribute("aria-expanded", "false");
     appView.hidden = true;
     loginView.hidden = false;
     return;
@@ -101,10 +115,13 @@ function watchDevice() {
       deviceId = doc.id;
       const d = doc.data();
       setCommandsEnabled(true);
+      watchMedia(deviceId);
 
       el("deviceName").textContent = d.name || "My phone";
       renderBattery(d.battery);
       renderLastCommand(d.command);
+      renderSimCarrier(d.simCarrier);
+      renderSimAlert(d.simAlert);
 
       // Last seen
       lastSeenDate = d.lastSeen && d.lastSeen.toDate ? d.lastSeen.toDate() : null;
@@ -129,6 +146,33 @@ function watchDevice() {
     });
 }
 
+// --- Latest photo listener (Phase 7) ----------------------------------------
+// Orders the device's media by time (single-field index, always available) and
+// shows the most recent photo. No composite index needed.
+function watchMedia(id) {
+  if (mediaDeviceId === id && unsubMedia) return;
+  if (unsubMedia) { unsubMedia(); unsubMedia = null; }
+  mediaDeviceId = id;
+  unsubMedia = db.collection("users").doc(uid)
+    .collection("devices").doc(id)
+    .collection("media")
+    .orderBy("time", "desc")
+    .limit(10)
+    .onSnapshot((snap) => {
+      const photo = snap.docs
+        .map((m) => m.data())
+        .find((m) => m.type === "photo" && m.url);
+      if (!photo) return;
+      el("lastPhotoImg").src = photo.url;
+      const when = photo.time && photo.time.toDate
+        ? relativeTime(photo.time.toDate()) : "";
+      el("lastPhotoCap").textContent = when ? `Photo · ${when}` : "Photo";
+      el("lastPhoto").hidden = false;
+    }, (err) => {
+      showToast("Photo listener: " + err.message);
+    });
+}
+
 function renderBattery(battery) {
   const known = typeof battery === "number" && battery >= 0;
   const pct = known ? Math.max(0, Math.min(100, battery)) : 0;
@@ -148,6 +192,35 @@ function renderLastSeen() {
   if (!lastSeenDate) { el("lastSeen").textContent = "—"; return; }
   el("lastSeen").textContent = relativeTime(lastSeenDate);
 }
+
+function renderSimCarrier(carrier) {
+  el("simCarrier").textContent = carrier || "—";
+}
+
+// Show the SIM-change banner unless the owner has dismissed this exact change.
+function renderSimAlert(alert) {
+  const banner = el("simAlert");
+  if (!alert || !alert.changedAt || !alert.changedAt.toDate) {
+    banner.hidden = true;
+    currentSimAlertMs = null;
+    return;
+  }
+  const when = alert.changedAt.toDate();
+  currentSimAlertMs = when.getTime();
+  if (simAlertDismissedAt && currentSimAlertMs <= simAlertDismissedAt) {
+    banner.hidden = true;
+    return;
+  }
+  const from = alert.fromCarrier || "the original SIM";
+  const to = alert.toCarrier || "a different SIM";
+  el("simAlertText").textContent = `Was “${from}”, now “${to}” · ${relativeTime(when)}`;
+  banner.hidden = false;
+}
+
+el("simAlertDismiss").addEventListener("click", () => {
+  if (currentSimAlertMs) simAlertDismissedAt = currentSimAlertMs;
+  el("simAlert").hidden = true;
+});
 
 // Keep "x min ago" fresh even without a new snapshot.
 setInterval(renderLastSeen, 30_000);
@@ -187,6 +260,75 @@ function sendCommand(type, extra = {}) {
 
 function setCommandsEnabled(enabled) {
   document.querySelectorAll(".cmd[data-cmd]").forEach((b) => { b.disabled = !enabled; });
+  ["speakToggle", "speakTextBtn", "speakRecordBtn"].forEach((id) => {
+    const b = el(id);
+    if (b) b.disabled = !enabled;
+  });
+}
+
+// --- Speak (Phase 6) --------------------------------------------------------
+el("speakToggle").addEventListener("click", () => {
+  const panel = el("speakPanel");
+  const open = panel.hidden; // about to open?
+  panel.hidden = !open;
+  el("speakToggle").setAttribute("aria-expanded", String(open));
+});
+
+el("speakTextBtn").addEventListener("click", () => {
+  const text = el("speakText").value.trim();
+  if (!text) { showToast("Type a message first."); return; }
+  sendCommand("speak", { text });
+  el("speakText").value = "";
+});
+
+el("speakRecordBtn").addEventListener("click", (e) => recordVoice(e.currentTarget));
+
+// Record a short clip in the browser, upload it to the owner's own Storage,
+// then send a "speak" command carrying its download URL. The phone streams and
+// plays it at alarm volume.
+async function recordVoice(btn) {
+  if (!uid || !deviceId) { showToast("No device to command yet."); return; }
+  if (!navigator.mediaDevices || !window.MediaRecorder) {
+    showToast("Recording isn't supported in this browser."); return;
+  }
+
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    showToast("Microphone permission denied."); return;
+  }
+
+  const label = btn.textContent;
+  const chunks = [];
+  const rec = new MediaRecorder(stream);
+  mediaRecorder = rec;
+
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  rec.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    btn.classList.remove("recording");
+    btn.textContent = label;
+    btn.disabled = false;
+
+    const mime = rec.mimeType || "audio/webm";
+    const ext = mime.includes("mp4") || mime.includes("aac") ? "m4a" : "webm";
+    const blob = new Blob(chunks, { type: mime });
+    try {
+      showToast("Uploading voice clip…");
+      const ref = storage.ref().child(`${uid}/voice/${Date.now()}.${ext}`);
+      await ref.put(blob);
+      const url = await ref.getDownloadURL();
+      sendCommand("speak", { url });
+    } catch (err) {
+      showToast("Upload failed: " + err.message);
+    }
+  };
+
+  btn.classList.add("recording");
+  btn.textContent = "● Recording…";
+  rec.start();
+  setTimeout(() => { if (rec.state !== "inactive") rec.stop(); }, 5000);
 }
 
 // --- Toast ------------------------------------------------------------------

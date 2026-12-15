@@ -59,6 +59,17 @@
     <div id="map" class="map" role="region" aria-label="Device location map"></div>
 
     <section class="panel">
+      <!-- SIM-change alert. Shown when the phone reports a different SIM than the
+           one trusted at setup. Dismiss hides it until the next change. -->
+      <div id="simAlert" class="sim-alert" role="alert" hidden>
+        <span class="sim-alert-icon" aria-hidden="true">⚠️</span>
+        <div class="sim-alert-body">
+          <strong>SIM changed on this phone</strong>
+          <span id="simAlertText" class="small"></span>
+        </div>
+        <button id="simAlertDismiss" class="btn btn-ghost" type="button">Dismiss</button>
+      </div>
+
       <!-- Live status, driven entirely by the Firestore onSnapshot listener -->
       <div class="status">
         <div class="stat">
@@ -76,27 +87,51 @@
           <span class="stat-label">Last command</span>
           <span id="lastCommand" class="stat-value">—</span>
         </div>
+        <div class="stat">
+          <span class="stat-label">SIM</span>
+          <span id="simCarrier" class="stat-value">—</span>
+        </div>
       </div>
 
-      <!-- Commands. Ring / Locate / Lock are live (write a command doc).
-           Photo / Speak are intentionally disabled until Phases 6–7 ship on the phone. -->
+      <!-- Commands. All live now (write a command doc that the Cloud Function
+           relays to the phone over high-priority FCM). -->
       <div class="commands">
         <button class="btn cmd" data-cmd="ring">🔔 Ring</button>
         <button class="btn cmd" data-cmd="ringstop">🔕 Stop ring</button>
         <button class="btn cmd" data-cmd="locate">📍 Locate now</button>
         <button class="btn cmd" data-cmd="lock">🔒 Lock</button>
-        <button class="btn cmd disabled" disabled title="Arrives in Phase 7">
-          📷 Take photo <span class="phase">Phase 7</span>
-        </button>
-        <button class="btn cmd disabled" disabled title="Arrives in Phase 6">
-          🗣️ Speak <span class="phase">Phase 6</span>
-        </button>
+        <button class="btn cmd" data-cmd="photo">📷 Take photo</button>
+        <button id="speakToggle" class="btn cmd" type="button" aria-expanded="false" aria-controls="speakPanel">🗣️ Speak…</button>
       </div>
+
+      <!-- Speak panel: type a message for the phone to read aloud, or record a
+           short voice clip and send it. Shown when "Speak…" is toggled. -->
+      <div id="speakPanel" class="speak-panel" hidden>
+        <label class="field">
+          <span>Message to speak on the phone</span>
+          <input id="speakText" type="text" maxlength="200"
+                 placeholder="e.g. This phone is lost — please call its owner." />
+        </label>
+        <div class="speak-actions">
+          <button id="speakTextBtn" class="btn" type="button">🗣️ Send as speech</button>
+          <button id="speakRecordBtn" class="btn" type="button">🎙️ Record 5s &amp; send</button>
+        </div>
+        <p class="muted small">
+          Plays out loud at alarm volume on the phone — even on silent or Do Not Disturb.
+        </p>
+      </div>
+
+      <!-- Latest photo returned by the phone (Phase 7). -->
+      <figure id="lastPhoto" class="last-photo" hidden>
+        <img id="lastPhotoImg" alt="Most recent photo from the phone" />
+        <figcaption id="lastPhotoCap" class="muted small"></figcaption>
+      </figure>
 
       <p id="toast" class="toast" role="status" hidden></p>
       <p class="muted small">
         Commands are written to Firestore. The phone acts on them once the
-        Cloud Function relays them over FCM (Phase 1 server step).
+        Cloud Function relays them over FCM. Photos and voice clips are stored
+        in your own Firebase Storage (only you can read them).
       </p>
     </section>
   </div>
