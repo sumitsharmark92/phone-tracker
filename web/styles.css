@@ -196,13 +196,16 @@ html, body {
   max-height: 230px; overflow-y: auto;
 }
 .cmd-log-row {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; flex-direction: column; gap: 4px;
   padding: 8px 10px;
   border: 1px solid var(--border); border-radius: 10px;
   background: var(--bg);
 }
+.cmd-log-main { display: flex; align-items: center; gap: 10px; }
 .cmd-log-type { font-weight: 600; flex: 0 0 auto; }
 .cmd-log-time { flex: 1 1 auto; text-align: right; }
+.cmd-log-lat { font-variant-numeric: tabular-nums; }
+.latency-summary { margin: 0 0 8px; font-variant-numeric: tabular-nums; }
 .cmd-log-status {
   flex: 0 0 auto;
   font-size: .66rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;

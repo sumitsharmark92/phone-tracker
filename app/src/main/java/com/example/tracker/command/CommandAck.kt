@@ -25,13 +25,7 @@ object CommandAck {
 
     /** @param status typically "done" or "failed". */
     fun ack(context: Context, commandId: String?, status: String, error: String? = null) {
-        if (commandId.isNullOrBlank()) return
-        val uid = AuthManager.uid ?: return
-
-        val ref = FirebaseFirestore.getInstance()
-            .collection("users").document(uid)
-            .collection("devices").document(DeviceRegistrar.deviceId(context))
-            .collection("commands").document(commandId)
+        val ref = commandRef(context, commandId) ?: return
 
         val data = mutableMapOf<String, Any>(
             "status" to status,
@@ -40,4 +34,29 @@ object CommandAck {
         if (error != null) data["error"] = error
         ref.set(data, SetOptions.merge())
     }
+
+    /**
+     * Latency-test hook (see README): stamp when the push arrived, the moment
+     * onMessageReceived fired, before any handoff. Writes only its own fields,
+     * so it never clobbers the relay's "sent" or the phone's "done".
+     *
+     * @param receivedAt  device epoch ms when the FCM message arrived.
+     * @param fcmSentTime FCM server epoch ms (RemoteMessage.getSentTime), or 0.
+     */
+    fun markReceived(context: Context, commandId: String?, receivedAt: Long, fcmSentTime: Long) {
+        val ref = commandRef(context, commandId) ?: return
+
+        val data = mutableMapOf<String, Any>("receivedAt" to receivedAt)
+        if (fcmSentTime > 0L) data["fcmSentTime"] = fcmSentTime
+        ref.set(data, SetOptions.merge())
+    }
+
+    private fun commandRef(context: Context, commandId: String?) =
+        if (commandId.isNullOrBlank()) null
+        else AuthManager.uid?.let { uid ->
+            FirebaseFirestore.getInstance()
+                .collection("users").document(uid)
+                .collection("devices").document(DeviceRegistrar.deviceId(context))
+                .collection("commands").document(commandId)
+        }
 }

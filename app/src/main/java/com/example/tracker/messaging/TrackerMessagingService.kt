@@ -1,5 +1,7 @@
 package com.example.tracker.messaging
 
+import android.util.Log
+import com.example.tracker.command.CommandAck
 import com.example.tracker.command.CommandService
 import com.example.tracker.device.DeviceRegistrar
 import com.example.tracker.location.LocationService
@@ -23,8 +25,20 @@ import kotlinx.coroutines.launch
 class TrackerMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
+        // Latency test hook: capture receive time the instant the push lands,
+        // before any handoff, and record it on the command doc. receivedAt is
+        // device-clock ms; message.sentTime is FCM server-clock ms.
+        val receivedAt = System.currentTimeMillis()
+
         val type = message.data["type"] ?: return
         val commandId = message.data["commandId"]  // fix #9: ack goes back to this doc
+
+        CommandAck.markReceived(this, commandId, receivedAt, message.sentTime)
+        Log.i(
+            "FcmLatency",
+            "recv type=$type id=$commandId receivedAt=$receivedAt fcmSentTime=${message.sentTime}"
+        )
+
         when (type) {
             // Lightweight: a one-off location fix can go straight to the location service.
             "locate" -> LocationService.locateNow(this, commandId)

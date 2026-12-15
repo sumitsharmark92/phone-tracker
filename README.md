@@ -243,21 +243,44 @@ and uploads without an activity-log row — it isn't a dashboard command.
 | 8 | Manifest missing camera FGS perm + runtime notifications | `FOREGROUND_SERVICE_CAMERA` added; `POST_NOTIFICATIONS` requested at runtime |
 | 9 | Single overwriting `command` field | **Done:** per-command docs in a `commands/{autoId}` subcollection with `pending→sent→done/failed` status + `CommandAck` executed-ack; dashboard shows a live **activity log**. Relay fires on command CREATE. |
 
-## FCM latency test plan (for the "real-world latency" measurement you wanted)
+## FCM latency measurement (wired up)
 
-When the Cloud Function is in place, measure command delivery under realistic
-conditions, because Doze is where push latency actually shows up:
+Latency is now captured on the command doc itself, so you can read it straight
+off the dashboard — no extra tooling. Each command carries:
 
-1. **Instrument both ends.** Function logs `sentAt` (server time) when it sends;
-   phone logs `receivedAt` in `onMessageReceived`. Latency = `receivedAt - sentAt`
-   (clocks roughly synced via NTP; note the skew).
-2. **Confirm priority.** Verify the function sends data messages with
-   `android: { priority: "high" }` — this is the single biggest latency factor.
-3. **Four device states**, 10 trials each, record median + worst case:
-   - screen on, app foreground
-   - screen off, recently used (light doze)
-   - screen off, idle 30+ min (deep Doze)
-   - battery saver on
-4. **Expect** sub-second to a few seconds when active; high-priority messages
-   are allowed to wake the app from Doze but delivery is best-effort — record the
-   misses, don't hide them. This table is great material for the project report.
+| field | clock | written by |
+|-------|-------|------------|
+| `createdAt` | Firestore server | dashboard, on send |
+| `sentAt`    | Firestore server | relay, after FCM `send()` |
+| `receivedAt`| phone (device)   | `TrackerMessagingService`, the instant the push lands |
+| `fcmSentTime`| FCM server      | from `RemoteMessage.getSentTime()` |
+| `doneAt`    | Firestore server | phone, after it executes (`CommandAck`) |
+
+**What the dashboard shows** (under "Recent activity"), per command:
+- **relay** = `sentAt − createdAt` — dashboard→push dispatch (incl. function cold start).
+- **push ~** = `receivedAt − sentAt` — the FCM delivery leg. Marked `~` and
+  **hidden if negative**, because it crosses the server↔device clock boundary
+  (that's the NTP skew the roadmap warned about).
+- **round-trip** = `doneAt − createdAt` — full dashboard→phone→ack loop.
+
+…and a summary line: **median + worst round-trip over the last N commands**.
+
+> **Why round-trip is the number to quote.** `createdAt` and `doneAt` are both
+> Firestore server timestamps — one clock — so their difference is **skew-free**.
+> It's the honest headline metric. The pure push leg needs two clocks, so treat
+> `push ~` as indicative, and cross-check against the phone's Logcat
+> (`adb logcat -s FcmLatency`, which logs `receivedAt`/`fcmSentTime`).
+
+**Test protocol** — run each command type across four device states, ~10 trials
+each, and read median + worst from the summary line:
+- screen on, app foreground
+- screen off, recently used (light doze)
+- screen off, idle 30+ min (deep Doze)
+- battery saver on
+
+**Confirm priority** first: the relay sends with `android: { priority: "high" }`
+— the single biggest factor in whether Doze delivers promptly.
+
+**Expect** sub-second to a few seconds when active; high-priority messages are
+*allowed* to wake the app from Doze but delivery is best-effort — record the
+misses, don't hide them. This table is great material for the project report.
