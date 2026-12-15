@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Device Guardian — Dashboard</title>
+
+  <!-- Leaflet (map) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Firebase (compat SDK, matches the Android project's Firebase version line) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-storage-compat.js"></script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- ===== Login ===== -->
+  <main id="login" class="login">
+    <div class="card">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">🛡️</span>
+        <h1>Device Guardian</h1>
+      </div>
+      <p class="muted">Sign in with the same account you use on the phone.</p>
+
+      <form id="loginForm" autocomplete="on">
+        <label class="field">
+          <span>Email</span>
+          <input id="email" type="email" required autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="password" type="password" required autocomplete="current-password" />
+        </label>
+        <button id="signInBtn" type="submit" class="btn btn-primary">Sign in</button>
+        <p id="loginError" class="error" role="alert" hidden></p>
+      </form>
+    </div>
+  </main>
+
+  <!-- ===== App ===== -->
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark" aria-hidden="true">🛡️</span>
+        <div>
+          <strong id="deviceName">—</strong>
+          <span id="connDot" class="dot dot-idle" title="Waiting for data"></span>
+        </div>
+      </div>
+      <button id="signOutBtn" class="btn btn-ghost">Sign out</button>
+    </header>
+
+    <div id="map" class="map" role="region" aria-label="Device location map"></div>
+
+    <section class="panel">
+      <!-- Live status, driven entirely by the Firestore onSnapshot listener -->
+      <div class="status">
+        <div class="stat">
+          <span class="stat-label">Last seen</span>
+          <span id="lastSeen" class="stat-value">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Battery</span>
+          <span class="battery">
+            <span class="battery-track"><span id="batteryFill" class="battery-fill"></span></span>
+            <span id="batteryText" class="stat-value">—</span>
+          </span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Last command</span>
+          <span id="lastCommand" class="stat-value">—</span>
+        </div>
+      </div>
+
+      <!-- Commands. Ring / Locate / Lock are live (write a command doc).
+           Photo / Speak are intentionally disabled until Phases 6–7 ship on the phone. -->
+      <div class="commands">
+        <button class="btn cmd" data-cmd="ring">🔔 Ring</button>
+        <button class="btn cmd" data-cmd="ringstop">🔕 Stop ring</button>
+        <button class="btn cmd" data-cmd="locate">📍 Locate now</button>
+        <button class="btn cmd" data-cmd="lock">🔒 Lock</button>
+        <button class="btn cmd disabled" disabled title="Arrives in Phase 7">
+          📷 Take photo <span class="phase">Phase 7</span>
+        </button>
+        <button class="btn cmd disabled" disabled title="Arrives in Phase 6">
+          🗣️ Speak <span class="phase">Phase 6</span>
+        </button>
+      </div>
+
+      <p id="toast" class="toast" role="status" hidden></p>
+      <p class="muted small">
+        Commands are written to Firestore. The phone acts on them once the
+        Cloud Function relays them over FCM (Phase 1 server step).
+      </p>
+    </section>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

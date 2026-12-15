@@ -1,0 +1,13 @@
+{
+  "name": "device-guardian-relay",
+  "description": "No-Blaze standalone relay: Firestore pending commands -> FCM",
+  "version": "1.0.0",
+  "private": true,
+  "main": "relay.js",
+  "scripts": {
+    "start": "node relay.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "_comment": "THIS IS A PLACEHOLDER. Replace with the real file from the Firebase console.",
+  "_how": "Firebase console -> Project settings -> Your apps -> Android app (package com.example.tracker) -> Download google-services.json -> save it as app/google-services.json (NOT .sample). The build will fail until you do this.",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "your-project-id",
+    "storage_bucket": "your-project-id.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+        "android_client_info": {
+          "package_name": "com.example.tracker"
+        }
+      },
+      "api_key": [
+        { "current_key": "REPLACE_WITH_REAL_ANDROID_API_KEY" }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}
