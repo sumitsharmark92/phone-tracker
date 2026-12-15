@@ -1,0 +1,6 @@
+node_modules/
+# Never commit a service-account key. The deployed function doesn't need one
+# (it uses Application Default Credentials); this is just belt-and-suspenders.
+*serviceAccount*.json
+*-key.json
+.runtimeconfig.json

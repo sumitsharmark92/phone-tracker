@@ -1,0 +1,7 @@
+node_modules/
+
+# NEVER commit the service-account key. It grants full admin access to your
+# Firebase project. Server-side only — not in the app, not in the website.
+serviceAccountKey.json
+*serviceAccount*.json
+*-key.json

@@ -1,0 +1,52 @@
+<resources>
+    <string name="app_name">Device Guardian</string>
+
+    <!-- Notification channel -->
+    <string name="channel_protection_name">Device protection</string>
+    <string name="channel_protection_desc">Shows while anti-theft tracking is active on this phone.</string>
+
+    <!-- Foreground service notifications -->
+    <string name="protection_active_title">Device protection active</string>
+    <string name="protection_active_text">Location tracking is running on this phone.</string>
+    <string name="command_running_title">Running a device command…</string>
+
+    <!-- Consent screen -->
+    <string name="consent_title">Before you turn this on</string>
+    <string name="consent_body">This app helps you find THIS phone if it is lost or stolen. You are installing it on your own device, and it works only while you are signed in.\n\nWhile protection is on, the app will:\n\n•  Track this phone’s location in the background and send it to your account, so you can see it on a map.\n•  Show a permanent “Device protection active” notification — it never hides.\n•  On your command from your dashboard, ring the phone, lock it, take a photo with the front camera to help identify whoever has it, and play a voice message.\n•  Watch for a SIM change and alert you.\n\nDuring setup you’ll enable the app as a “device administrator” in one tap — that’s what lets you lock the phone remotely, and it makes the app harder for a thief to remove.\n\nAll of this is controlled by you, from your own account. Using software like this to track another person without their knowledge is stalkerware — it is illegal and not what this app is for.</string>
+    <string name="consent_ack">I own this phone (or have the owner’s permission) and I understand what will be collected.</string>
+    <string name="consent_agree">I understand &amp; agree</string>
+    <string name="consent_decline">Not now</string>
+
+    <!-- Login -->
+    <string name="hint_email">Email</string>
+    <string name="hint_password">Password</string>
+    <string name="action_sign_in">Sign in</string>
+
+    <!-- Home -->
+    <string name="action_start">Turn on protection</string>
+    <string name="action_stop">Turn off protection</string>
+    <string name="action_sign_out">Sign out</string>
+    <string name="status_ready">Protection is set up. You can turn it on.</string>
+    <string name="status_needs_setup">Grant permissions to turn on protection.</string>
+
+    <!-- Permission rationales -->
+    <string name="perm_continue">Continue</string>
+    <string name="perm_not_now">Not now</string>
+    <string name="perm_location_required">Location permission is required to find this phone. You can grant it in Settings.</string>
+
+    <string name="perm_location_title">Location access</string>
+    <string name="perm_location_body">The app needs location access to put this phone on your map when it is lost. Next you’ll be asked to allow it.</string>
+
+    <string name="perm_background_title">Location all the time</string>
+    <string name="perm_background_body">To keep finding the phone after you close the app, choose “Allow all the time” on the next screen. The protection notification stays visible the whole time.</string>
+
+    <string name="perm_notif_title">Show the protection notification</string>
+    <string name="perm_notif_body">Android needs permission to show the “Device protection active” notification. Keeping it visible is required for background tracking.</string>
+
+    <string name="perm_camera_title">Camera for theft photos</string>
+    <string name="perm_camera_body">If the phone is taken, you can ask it to snap a photo with the front camera to help identify who has it. Allow camera access to enable this.</string>
+
+    <string name="perm_admin_title">Enable remote lock</string>
+    <string name="perm_admin_body">To lock this phone from your dashboard, the app needs to be a “device administrator.” On the next screen, review and turn it on. This also makes the app harder for a thief to uninstall. You can turn it off any time in Settings.</string>
+    <string name="admin_explanation">Device Guardian uses this to lock your phone when you send a Lock command, and to resist being uninstalled if the phone is stolen.</string>
+</resources>
