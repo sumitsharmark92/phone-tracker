@@ -20,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.LifecycleService
 import com.example.tracker.R
 import com.example.tracker.TrackerApp
+import com.example.tracker.command.CommandAck
 import com.example.tracker.data.AppDatabase
 import com.example.tracker.data.PendingLoc
 import com.example.tracker.sim.SimChangeMonitor
@@ -92,7 +93,7 @@ class LocationService : LifecycleService() {
         // A "locate now" command comes in as an intent action and asks for a
         // single immediate fix without disturbing the periodic updates.
         if (intent?.action == ACTION_LOCATE_NOW) {
-            locateNow()
+            locateNow(intent.getStringExtra(EXTRA_COMMAND_ID))
         }
 
         // Check the SIM once per service start. This covers the main theft flow
@@ -116,12 +117,23 @@ class LocationService : LifecycleService() {
     }
 
     /** Request a single immediate high-accuracy fix (used by the "locate now" command). */
-    private fun locateNow() {
-        if (!hasLocationPermission()) return
+    private fun locateNow(commandId: String?) {
+        if (!hasLocationPermission()) {
+            CommandAck.ack(this, commandId, "failed", "no location permission")
+            return
+        }
         val c = if (::client.isInitialized) client
         else LocationServices.getFusedLocationProviderClient(this)
         c.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
-            .addOnSuccessListener { loc -> loc?.let { save(it) } }
+            .addOnSuccessListener { loc ->
+                loc?.let { save(it) }
+                // The moving map marker is the real round-trip signal; the ack
+                // confirms the phone serviced the request.
+                CommandAck.ack(this, commandId, "done")
+            }
+            .addOnFailureListener {
+                CommandAck.ack(this, commandId, "failed", "location unavailable")
+            }
     }
 
     private fun save(loc: Location) {
@@ -182,6 +194,7 @@ class LocationService : LifecycleService() {
     companion object {
         private const val NOTIF_ID = 1
         private const val INTERVAL_MS = 60_000L   // one fix per minute while active
+        private const val EXTRA_COMMAND_ID = "cmd_id"
         const val ACTION_LOCATE_NOW = "com.example.tracker.LOCATE_NOW"
 
         fun start(context: Context) {
@@ -189,10 +202,15 @@ class LocationService : LifecycleService() {
             ContextCompat.startForegroundService(context, intent)
         }
 
-        /** Trigger a one-off immediate fix (also starts the service if needed). */
-        fun locateNow(context: Context) {
+        /**
+         * Trigger a one-off immediate fix (also starts the service if needed).
+         * @param commandId the activity-log command to ack; null for an internal
+         *                  trigger such as the SIM-change monitor.
+         */
+        fun locateNow(context: Context, commandId: String? = null) {
             val intent = Intent(context, LocationService::class.java)
                 .setAction(ACTION_LOCATE_NOW)
+            if (commandId != null) intent.putExtra(EXTRA_COMMAND_ID, commandId)
             ContextCompat.startForegroundService(context, intent)
         }
 

@@ -184,6 +184,37 @@ html, body {
 }
 .last-photo figcaption { margin-top: 6px; }
 
+/* ---------- Activity log ---------- */
+.activity { margin-top: 16px; }
+.activity-title {
+  font-size: .72rem; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--muted); margin: 0 0 8px;
+}
+.cmd-log {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 6px;
+  max-height: 230px; overflow-y: auto;
+}
+.cmd-log-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg);
+}
+.cmd-log-type { font-weight: 600; flex: 0 0 auto; }
+.cmd-log-time { flex: 1 1 auto; text-align: right; }
+.cmd-log-status {
+  flex: 0 0 auto;
+  font-size: .66rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--border); color: var(--muted);
+}
+.status-pending { background: color-mix(in srgb, var(--muted) 20%, transparent); color: var(--muted); }
+.status-sent    { background: color-mix(in srgb, #e0a300 22%, transparent); color: #c98a00; }
+.status-done    { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+.status-failed  { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.cmd-log-empty { padding: 8px 2px; }
+
 .toast {
   margin: 14px 0 6px;
   padding: 10px 12px;

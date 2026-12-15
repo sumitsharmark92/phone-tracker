@@ -127,6 +127,14 @@
         <figcaption id="lastPhotoCap" class="muted small"></figcaption>
       </figure>
 
+      <!-- Activity log (fix #9): one row per command, with its live status. -->
+      <section class="activity">
+        <h2 class="activity-title">Recent activity</h2>
+        <ul id="cmdLog" class="cmd-log">
+          <li class="cmd-log-empty muted small">No commands yet.</li>
+        </ul>
+      </section>
+
       <p id="toast" class="toast" role="status" hidden></p>
       <p class="muted small">
         Commands are written to Firestore. The phone acts on them once the

@@ -18,6 +18,7 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.example.tracker.R
 import com.example.tracker.TrackerApp
+import com.example.tracker.command.CommandAck
 import com.example.tracker.media.MediaUploader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,17 +46,24 @@ class PhotoCaptureService : LifecycleService() {
         // startForeground() promptly or the system kills us. But starting with
         // the camera FGS type without CAMERA permission throws on Android 14, so
         // only claim the camera type when we actually hold the permission.
+        val commandId = intent?.getStringExtra(EXTRA_COMMAND_ID)
         val hasCam = hasCameraPermission()
         startAsForeground(hasCam)
-        if (hasCam) capture(startId) else stopNow(startId)
+        if (hasCam) {
+            capture(startId, commandId)
+        } else {
+            CommandAck.ack(this, commandId, "failed", "camera permission not granted")
+            stopNow(startId)
+        }
         return START_NOT_STICKY
     }
 
-    private fun capture(startId: Int) {
+    private fun capture(startId: Int, commandId: String?) {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
             val provider = runCatching { providerFuture.get() }.getOrNull()
             if (provider == null) {
+                CommandAck.ack(this, commandId, "failed", "camera unavailable")
                 stopNow(startId)
                 return@addListener
             }
@@ -68,6 +76,7 @@ class PhotoCaptureService : LifecycleService() {
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, imageCapture)
             } catch (e: Exception) {
+                CommandAck.ack(this, commandId, "failed", "camera bind failed")
                 stopNow(startId)
                 return@addListener
             }
@@ -81,7 +90,12 @@ class PhotoCaptureService : LifecycleService() {
                 object : ImageCapture.OnImageSavedCallback {
                     override fun onImageSaved(results: ImageCapture.OutputFileResults) {
                         lifecycleScope.launch(Dispatchers.IO) {
-                            MediaUploader.upload(this@PhotoCaptureService, file, "photo")
+                            val result = MediaUploader.upload(this@PhotoCaptureService, file, "photo")
+                            CommandAck.ack(
+                                this@PhotoCaptureService, commandId,
+                                if (result.isSuccess) "done" else "failed",
+                                if (result.isSuccess) null else "upload failed"
+                            )
                             runCatching { file.delete() }
                             runCatching { provider.unbindAll() }
                             stopNow(startId)
@@ -89,6 +103,7 @@ class PhotoCaptureService : LifecycleService() {
                     }
 
                     override fun onError(exc: ImageCaptureException) {
+                        CommandAck.ack(this@PhotoCaptureService, commandId, "failed", "capture failed")
                         runCatching { provider.unbindAll() }
                         stopNow(startId)
                     }
@@ -121,11 +136,13 @@ class PhotoCaptureService : LifecycleService() {
 
     companion object {
         private const val NOTIF_ID = 3
+        private const val EXTRA_COMMAND_ID = "cmd_id"
 
-        fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context, Intent(context, PhotoCaptureService::class.java)
-            )
+        /** @param commandId the activity-log command to ack; null for the failed-unlock auto-photo. */
+        fun start(context: Context, commandId: String? = null) {
+            val intent = Intent(context, PhotoCaptureService::class.java)
+            if (commandId != null) intent.putExtra(EXTRA_COMMAND_ID, commandId)
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 }
